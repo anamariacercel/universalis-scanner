@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react';
 import { ArbitrageRow } from '../lib/arbitrage';
 
-type SortKey = 'tripProfit' | 'profitGil' | 'profitPct' | 'salesPerDay' | 'buyPrice' | 'homePrice' | 'itemName';
+type SortKey = 'tripProfit' | 'profitGil' | 'profitPct' | 'salesPerDay' | 'buyPrice' | 'sellPrice' | 'itemName';
 
 interface Props {
   rows: ArbitrageRow[];
 }
 
 export function ResultsTable({ rows }: Props) {
-  const [sortKey, setSortKey] = useState<SortKey>('tripProfit');
+  const [sortKey, setSortKey] = useState<SortKey>('salesPerDay');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [minVelocity, setMinVelocity] = useState(0);
   const [query, setQuery] = useState('');
@@ -64,7 +64,13 @@ export function ResultsTable({ rows }: Props) {
               <Th className="text-right">Buy At</Th>
               <Th className="text-right" onClick={() => toggleSort('buyPrice')} active={sortKey === 'buyPrice'} dir={sortDir}>Buy Price</Th>
               <Th className="text-right">Sell At</Th>
-              <Th className="text-right" onClick={() => toggleSort('homePrice')} active={sortKey === 'homePrice'} dir={sortDir}>Home Price</Th>
+              <Th
+                className="text-right"
+                onClick={() => toggleSort('sellPrice')}
+                active={sortKey === 'sellPrice'}
+                dir={sortDir}
+                title="Live cheapest listing on the home world, unless it exceeded 5× the historical median — in which case it's struck through and replaced with the reference price."
+              >Sell Price</Th>
               <Th className="text-right" onClick={() => toggleSort('profitGil')} active={sortKey === 'profitGil'} dir={sortDir}>Profit/ea</Th>
               <Th className="text-right" onClick={() => toggleSort('profitPct')} active={sortKey === 'profitPct'} dir={sortDir}>%</Th>
               <Th
@@ -103,7 +109,30 @@ export function ResultsTable({ rows }: Props) {
                   </span>
                 </td>
                 <td className="px-4 py-2 text-right text-accent">{r.homeWorld}</td>
-                <td className="px-4 py-2 text-right">{fmt(r.homePrice)}</td>
+                <td className="px-4 py-2 text-right">
+                  {r.substituted ? (
+                    <>
+                      <div
+                        className="text-accent font-semibold"
+                        title={`Bait detected — live listing was >5× the historical median. Suggested listing price: ${fmt(r.referencePrice)} (median of ${r.referenceSampleSize} sale(s)${r.referencePooled ? ', HQ + NQ pooled' : r.hq ? ', HQ only' : ', NQ only'}).`}
+                      >
+                        {fmt(r.sellPrice)}
+                      </div>
+                      <div
+                        className="text-muted text-xs line-through"
+                        title="Bait listing — ignored in profit math."
+                      >
+                        {fmt(r.liveHomePrice)}
+                      </div>
+                    </>
+                  ) : (
+                    <div
+                      title={`Live cheapest listing. Historical median: ${fmt(r.referencePrice)} (${r.referenceSampleSize} sale(s)${r.referencePooled ? ', HQ + NQ pooled' : r.hq ? ', HQ only' : ', NQ only'}).`}
+                    >
+                      {fmt(r.sellPrice)}
+                    </div>
+                  )}
+                </td>
                 <td className={`px-4 py-2 text-right font-semibold ${r.profitGil > 0 ? 'text-good' : 'text-bad'}`}>
                   {fmt(r.profitGil)}
                 </td>

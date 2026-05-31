@@ -1,13 +1,12 @@
 // The arbitrage engine.
 //
 // Strategy:
-//  1. Fetch DC-wide current listings for all candidate item IDs (gives lowest
-//     price across all worlds + which world it's on).
-//  2. Fetch home-world current listings for the same IDs (gives target sell
-//     price).
-//  3. Fetch DC-wide history to compute "actually sells" velocity, falling
-//     back to regularSaleVelocity when history is sparse.
-//  4. Apply filters: must have sold in last N hours, min sales/day, profit > 0.
+//  1. Fetch home-world history first — gives velocity + the reference price
+//     we use to defend against inflated live listings (see ADR 0001).
+//  2. Fetch DC-wide listings for survivors to find the cheap buy.
+//  3. Fetch home-world listings purely for display (the struck-through live
+//     price shown next to the reference).
+//  4. Filters: velocity, recency, sample size for reference, net profit / ROI.
 
 import { fetchCurrent, fetchHistory, CurrentEntry, HistoryEntry } from './universalis';
 
@@ -22,9 +21,20 @@ export interface ArbitrageRow {
   buyPrice: number;
   buyQuantity: number;
   homeWorld: string;
-  homePrice: number;       // lowest current home-world price (NQ)
+  // Historical median home-world sale price — used as a sanity check on the
+  // live listing. See ADR 0001.
+  referencePrice: number;
+  referenceSampleSize: number;
+  referencePooled: boolean;   // true if HQ+NQ history was pooled (markets priced similarly)
+  // Cheapest live home listing.
+  liveHomePrice: number;
+  // The price actually used for profit math: the live listing, unless it
+  // exceeded the bait threshold (live > 5 × reference) in which case the
+  // reference replaces it.
+  sellPrice: number;
+  substituted: boolean;       // true iff sellPrice came from the reference (bait detected)
   homeListings: number;
-  profitGil: number;       // NET profit per unit after 5% MB tax
+  profitGil: number;       // NET profit per unit after 5% MB tax, vs. sellPrice
   profitPct: number;       // NET ROI after 5% MB tax (vs. buy price)
   salesPerDay: number;
   // Total profit from buying out every profitable listing on the buy world:
@@ -55,6 +65,49 @@ function lowestListing(entry: CurrentEntry | undefined) {
   if (!entry || !entry.listings || entry.listings.length === 0) return null;
   const sorted = [...entry.listings].sort((a, b) => a.pricePerUnit - b.pricePerUnit);
   return sorted[0];
+}
+
+function median(nums: number[]): number {
+  const sorted = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+// Markets that price HQ within 15% of NQ aren't really distinguishing the
+// tiers — pool the samples in that case for a more confident median.
+const HQ_NQ_POOL_RATIO = 0.85;
+const MIN_REFERENCE_SAMPLES = 5;
+// Live listings above 5× the historical median have no buyer support and
+// are treated as bait. See ADR 0001 for why 5× specifically.
+const BAIT_MULTIPLIER = 5;
+
+interface Reference {
+  price: number;
+  sampleSize: number;
+  pooled: boolean;
+}
+
+// See ADR 0001 and CONTEXT.md "Reference price".
+function computeReferencePrice(h: HistoryEntry | undefined, hq: boolean): Reference | null {
+  if (!h || !h.entries || h.entries.length === 0) return null;
+
+  const hqPrices = h.entries.filter((e) => e.hq).map((e) => e.pricePerUnit);
+  const nqPrices = h.entries.filter((e) => !e.hq).map((e) => e.pricePerUnit);
+
+  if (hqPrices.length > 0 && nqPrices.length > 0) {
+    const medHQ = median(hqPrices);
+    const medNQ = median(nqPrices);
+    const ratio = Math.min(medHQ, medNQ) / Math.max(medHQ, medNQ);
+    if (ratio >= HQ_NQ_POOL_RATIO) {
+      const all = h.entries.map((e) => e.pricePerUnit);
+      if (all.length < MIN_REFERENCE_SAMPLES) return null;
+      return { price: median(all), sampleSize: all.length, pooled: true };
+    }
+  }
+
+  const matching = hq ? hqPrices : nqPrices;
+  if (matching.length < MIN_REFERENCE_SAMPLES) return null;
+  return { price: median(matching), sampleSize: matching.length, pooled: false };
 }
 
 function computeSalesPerDay(h: HistoryEntry | undefined): { perDay: number; lastSaleHoursAgo: number } {
@@ -137,15 +190,24 @@ export async function runArbitrage(opts: EngineOptions): Promise<ArbitrageRow[]>
     const buyWorld = dcLow.worldName ?? '';
     if (buyWorld && buyWorld === homeWorld) continue;
 
-    const netProfit = homeLow.pricePerUnit * (1 - MB_TAX) - dcLow.pricePerUnit;
+    // No confident reference (too few matching home sales) → drop the row;
+    // we can't sanity-check the live listing without history.
+    const ref = computeReferencePrice(history.get(id), dcLow.hq);
+    if (!ref) continue;
+
+    // Sanity-check: trust the live listing unless it's egregiously above the
+    // historical median, in which case treat it as bait and substitute.
+    const substituted = homeLow.pricePerUnit > BAIT_MULTIPLIER * ref.price;
+    const sellPrice = substituted ? ref.price : homeLow.pricePerUnit;
+
+    const netProfit = sellPrice * (1 - MB_TAX) - dcLow.pricePerUnit;
     const netRoi = (netProfit / dcLow.pricePerUnit) * 100;
     if (netProfit < opts.minProfitGil) continue;
     if (netRoi < opts.minRoiPercent) continue;
 
     // Sum every listing on the buy world (matching HQ) that's still
-    // profitable after the 5% MB tax. This is the real ceiling on how much
-    // you can flip in one trip — not just the cheapest listing's quantity.
-    const sellThreshold = homeLow.pricePerUnit * (1 - MB_TAX);
+    // profitable against the chosen sell price after the 5% MB tax.
+    const sellThreshold = sellPrice * (1 - MB_TAX);
     const buyableSupply = (dcEntry?.listings ?? [])
       .filter((l) => l.worldName === buyWorld && l.hq === dcLow.hq && l.pricePerUnit < sellThreshold)
       .reduce((sum, l) => sum + l.quantity, 0);
@@ -158,7 +220,12 @@ export async function runArbitrage(opts: EngineOptions): Promise<ArbitrageRow[]>
       buyPrice: dcLow.pricePerUnit,
       buyQuantity: dcLow.quantity,
       homeWorld,
-      homePrice: homeLow.pricePerUnit,
+      referencePrice: Math.round(ref.price),
+      referenceSampleSize: ref.sampleSize,
+      referencePooled: ref.pooled,
+      liveHomePrice: homeLow.pricePerUnit,
+      sellPrice: Math.round(sellPrice),
+      substituted,
       homeListings: homeEntry?.listings?.length ?? 0,
       profitGil: Math.round(netProfit),
       profitPct: netRoi,
@@ -170,7 +237,7 @@ export async function runArbitrage(opts: EngineOptions): Promise<ArbitrageRow[]>
     });
   }
 
-  rows.sort((a, b) => b.tripProfit - a.tripProfit);
+  rows.sort((a, b) => b.salesPerDay - a.salesPerDay);
   progress('Done.', 1);
   return rows;
 }
