@@ -12,6 +12,9 @@ import { fetchCurrent, fetchHistory, CurrentEntry, HistoryEntry } from './univer
 
 // FFXIV charges 5% market-board tax on the seller. Net = sell * 0.95 - buy.
 const MB_TAX = 0.05;
+// Retainers routinely undercut each other by 1 gil, so listings within 1%
+// of the cheapest are effectively the same price tier.
+const TIER_EPSILON = 0.01;
 
 export interface ArbitrageRow {
   itemId: number;
@@ -19,7 +22,6 @@ export interface ArbitrageRow {
   iconUrl: string | null;
   buyWorld: string;
   buyPrice: number;
-  buyQuantity: number;
   homeWorld: string;
   // Historical median home-world sale price — used as a sanity check on the
   // live listing. See ADR 0001.
@@ -37,13 +39,21 @@ export interface ArbitrageRow {
   profitGil: number;       // NET profit per unit after 5% MB tax, vs. sellPrice
   profitPct: number;       // NET ROI after 5% MB tax (vs. buy price)
   salesPerDay: number;
-  // Total profit from buying out every profitable listing on the buy world:
-  // profitGil × buyableSupply. The right metric for arbitrage — gil/day was
-  // misleading for niche items that don't restock at the cheap price.
+  // Total profit from grabbing the cheap tier: profitGil × tierSupply.
+  // Honest about price — counts only units at the headline buy price,
+  // not the wider bench down to the user's ROI floor.
   tripProfit: number;
-  // Total supply (units) available on the buy world at a profitable price.
-  // Aggregated across listings, not just the cheapest one.
-  buyableSupply: number;
+  // Units available at the cheap tier — listings on the buy world,
+  // matching HQ-ness, priced within 1% of `buyPrice`. Handles the
+  // 1-gil retainer-undercut pattern (750, 751, 752, …).
+  tierSupply: number;
+  // Highest buy price still clearing the user's minRoiPercent floor
+  // against the chosen sell price. "Don't buy above this."
+  buyCeiling: number;
+  // Total supply (units) at or below `buyCeiling`. Always ≥ tierSupply.
+  // Surfaced when the cheap tier is thin but more units are available
+  // at thinner-but-still-acceptable margins.
+  ceilingSupply: number;
   lastSaleHoursAgo: number;
   hq: boolean;
 }
@@ -205,11 +215,25 @@ export async function runArbitrage(opts: EngineOptions): Promise<ArbitrageRow[]>
     if (netProfit < opts.minProfitGil) continue;
     if (netRoi < opts.minRoiPercent) continue;
 
-    // Sum every listing on the buy world (matching HQ) that's still
-    // profitable against the chosen sell price after the 5% MB tax.
-    const sellThreshold = sellPrice * (1 - MB_TAX);
-    const buyableSupply = (dcEntry?.listings ?? [])
-      .filter((l) => l.worldName === buyWorld && l.hq === dcLow.hq && l.pricePerUnit < sellThreshold)
+    // Cheap-tier supply: listings within 1% of the headline buy price.
+    // tripProfit multiplies this (not the wider bench), so the headline
+    // gil number is honest — every unit it counts is at ~the same price.
+    const tierCeiling = dcLow.pricePerUnit * (1 + TIER_EPSILON);
+    const tierSupply = (dcEntry?.listings ?? [])
+      .filter((l) => l.worldName === buyWorld && l.hq === dcLow.hq && l.pricePerUnit <= tierCeiling)
+      .reduce((sum, l) => sum + l.quantity, 0);
+
+    // Buy ceiling: highest buy price still clearing the user's ROI floor
+    // against the *more conservative* of live and historical median.
+    // Asymmetric on purpose — we trust the live listing for sell-side
+    // display (that's what fetches right now), but the buyer eats the
+    // inflation risk, so the ceiling caps against the median. See ADR 0003.
+    const ceilingSellPrice = Math.min(sellPrice, ref.price);
+    const buyCeiling = Math.floor(
+      (ceilingSellPrice * (1 - MB_TAX)) / (1 + opts.minRoiPercent / 100),
+    );
+    const ceilingSupply = (dcEntry?.listings ?? [])
+      .filter((l) => l.worldName === buyWorld && l.hq === dcLow.hq && l.pricePerUnit <= buyCeiling)
       .reduce((sum, l) => sum + l.quantity, 0);
 
     rows.push({
@@ -218,7 +242,6 @@ export async function runArbitrage(opts: EngineOptions): Promise<ArbitrageRow[]>
       iconUrl: itemIcons.get(id) ?? null,
       buyWorld,
       buyPrice: dcLow.pricePerUnit,
-      buyQuantity: dcLow.quantity,
       homeWorld,
       referencePrice: Math.round(ref.price),
       referenceSampleSize: ref.sampleSize,
@@ -230,8 +253,10 @@ export async function runArbitrage(opts: EngineOptions): Promise<ArbitrageRow[]>
       profitGil: Math.round(netProfit),
       profitPct: netRoi,
       salesPerDay: v.perDay,
-      tripProfit: Math.round(netProfit * buyableSupply),
-      buyableSupply,
+      tripProfit: Math.round(netProfit * tierSupply),
+      tierSupply,
+      buyCeiling,
+      ceilingSupply,
       lastSaleHoursAgo: v.lastSaleHoursAgo,
       hq: dcLow.hq,
     });

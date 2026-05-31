@@ -140,7 +140,7 @@ export function ResultsTable({ rows }: Props) {
                 onClick={() => toggleSort('tripProfit')}
                 active={sortKey === 'tripProfit'}
                 dir={sortDir}
-                title="Total profit from buying out every profitable listing on the buy world: profit/ea × buyable supply."
+                title="Total profit from grabbing the cheap tier: profit/ea × units available at the headline buy price."
               >Trip Profit</Th>
               <Th className="text-right" onClick={() => toggleSort('salesPerDay')} active={sortKey === 'salesPerDay'} dir={sortDir}>Velocity</Th>
             </tr>
@@ -164,11 +164,17 @@ export function ResultsTable({ rows }: Props) {
                 </td>
                 <td className="px-4 py-2 text-right text-accent2">{r.buyWorld}</td>
                 <td className="px-4 py-2 text-right">
-                  {fmt(r.buyPrice)}{' '}
-                  <span className="text-muted" title={`Cheapest listing has ${r.buyQuantity} unit(s); ${r.buyableSupply} total profitable on ${r.buyWorld}`}>
-                    ×{r.buyQuantity}
-                    {r.buyableSupply > r.buyQuantity && <span className="opacity-70"> ({r.buyableSupply} total)</span>}
-                  </span>
+                  <div>
+                    {fmt(r.buyPrice)}{' '}
+                    <span className="text-muted">×{r.tierSupply}</span>
+                  </div>
+                  <div
+                    className="text-muted text-xs"
+                    title={`Don't buy above ${fmt(r.buyCeiling)} gil — past that, ROI drops below your configured floor.`}
+                  >
+                    up to {fmt(r.buyCeiling)}
+                    {r.ceilingSupply > r.tierSupply && ` (${r.ceilingSupply} total)`}
+                  </div>
                 </td>
                 <td className="px-4 py-2 text-right text-accent">{r.homeWorld}</td>
                 <td className="px-4 py-2 text-right">
@@ -253,12 +259,15 @@ function ResultCard({ row: r }: { row: ArbitrageRow }) {
         <dt className="text-muted">Buy price</dt>
         <dd className="text-right text-slate-100">
           {fmt(r.buyPrice)}{' '}
-          <span className="text-muted">
-            ×{r.buyQuantity}
-            {r.buyableSupply > r.buyQuantity && (
-              <span className="opacity-70"> ({r.buyableSupply} total)</span>
-            )}
-          </span>
+          <span className="text-muted">×{r.tierSupply}</span>
+        </dd>
+
+        <dt className="text-muted">Buy up to</dt>
+        <dd className="text-right text-slate-100">
+          {fmt(r.buyCeiling)}
+          {r.ceilingSupply > r.tierSupply && (
+            <> <span className="text-muted">({r.ceilingSupply} units total)</span></>
+          )}
         </dd>
 
         <dt className="text-muted">Sell at</dt>
