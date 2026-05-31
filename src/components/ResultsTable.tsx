@@ -3,6 +3,16 @@ import { ArbitrageRow } from '../lib/arbitrage';
 
 type SortKey = 'tripProfit' | 'profitGil' | 'profitPct' | 'salesPerDay' | 'buyPrice' | 'sellPrice' | 'itemName';
 
+const SORT_LABELS: Record<SortKey, string> = {
+  salesPerDay: 'Velocity',
+  tripProfit: 'Trip profit',
+  profitGil: 'Per-unit profit',
+  profitPct: 'ROI %',
+  sellPrice: 'Sell price',
+  buyPrice: 'Buy price',
+  itemName: 'Name',
+};
+
 interface Props {
   rows: ArbitrageRow[];
 }
@@ -35,7 +45,50 @@ export function ResultsTable({ rows }: Props) {
 
   return (
     <section className="bg-panel border border-border rounded-lg overflow-hidden">
-      <div className="flex flex-wrap gap-3 items-center px-4 py-3 border-b border-border">
+      <div className="md:hidden p-3 border-b border-border space-y-3">
+        <h2 className="text-accent text-lg font-semibold">
+          Opportunities <span className="text-muted text-sm">({visible.length})</span>
+        </h2>
+        <input
+          className="w-full bg-panel2 border border-border rounded px-3 py-2 text-sm placeholder:text-muted"
+          placeholder="Filter by name…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <div className="flex flex-wrap gap-2 text-sm items-center">
+          <label className="text-muted flex items-center gap-2">
+            Min sales/day
+            <input
+              type="number" step="0.5" min={0}
+              className="bg-panel2 border border-border rounded px-2 py-1 w-16 text-slate-100"
+              value={minVelocity}
+              onChange={(e) => setMinVelocity(Number(e.target.value))}
+            />
+          </label>
+          <label className="text-muted flex items-center gap-2 ml-auto">
+            Sort
+            <select
+              className="bg-panel2 border border-border rounded px-2 py-1 text-slate-100"
+              value={sortKey}
+              onChange={(e) => setSortKey(e.target.value as SortKey)}
+            >
+              {(Object.keys(SORT_LABELS) as SortKey[]).map((k) => (
+                <option key={k} value={k}>{SORT_LABELS[k]}</option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="bg-panel2 border border-border rounded px-2 py-1 text-slate-100"
+            onClick={() => setSortDir(sortDir === 'desc' ? 'asc' : 'desc')}
+            aria-label={sortDir === 'desc' ? 'Sort descending — tap to switch to ascending' : 'Sort ascending — tap to switch to descending'}
+          >
+            {sortDir === 'desc' ? '↓' : '↑'}
+          </button>
+        </div>
+      </div>
+
+      <div className="hidden md:flex flex-wrap gap-3 items-center px-4 py-3 border-b border-border">
         <h2 className="text-accent text-lg font-semibold mr-auto">
           Opportunities <span className="text-muted text-sm">({visible.length})</span>
         </h2>
@@ -56,7 +109,16 @@ export function ResultsTable({ rows }: Props) {
         </label>
       </div>
 
-      <div className="overflow-x-auto">
+      <div className="md:hidden">
+        {visible.length === 0 && (
+          <div className="text-center text-muted py-10 px-4 text-sm">
+            No arbitrage opportunities matching the current filters. Run a scan or relax thresholds.
+          </div>
+        )}
+        {visible.map((r) => <ResultCard key={r.itemId} row={r} />)}
+      </div>
+
+      <div className="hidden md:block overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-panel2 text-muted">
             <tr>
@@ -152,6 +214,83 @@ export function ResultsTable({ rows }: Props) {
         </table>
       </div>
     </section>
+  );
+}
+
+function ResultCard({ row: r }: { row: ArbitrageRow }) {
+  return (
+    <article className="border-t border-border p-4 space-y-3">
+      <div className="flex items-center gap-2">
+        {r.iconUrl && <img src={r.iconUrl} alt="" className="w-8 h-8 rounded bg-panel2" />}
+        <div className="min-w-0">
+          <div className="text-slate-100 font-medium truncate">
+            {r.itemName}{r.hq ? ' [HQ]' : ''}
+          </div>
+          <div className="text-muted text-xs">#{r.itemId}</div>
+        </div>
+      </div>
+
+      <div className="flex gap-6">
+        <div>
+          <div className="text-muted text-xs">Trip profit</div>
+          <div className={`text-lg font-semibold ${r.tripProfit > 0 ? 'text-good' : 'text-bad'}`}>
+            {fmt(r.tripProfit)}
+          </div>
+        </div>
+        <div>
+          <div className="text-muted text-xs">Velocity</div>
+          <div className="text-lg font-semibold text-slate-100">
+            {r.salesPerDay.toFixed(1)}/day
+          </div>
+          <div className="text-muted text-xs">last {r.lastSaleHoursAgo.toFixed(0)}h ago</div>
+        </div>
+      </div>
+
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
+        <dt className="text-muted">Buy at</dt>
+        <dd className="text-accent2 text-right">{r.buyWorld}</dd>
+
+        <dt className="text-muted">Buy price</dt>
+        <dd className="text-right text-slate-100">
+          {fmt(r.buyPrice)}{' '}
+          <span className="text-muted">
+            ×{r.buyQuantity}
+            {r.buyableSupply > r.buyQuantity && (
+              <span className="opacity-70"> ({r.buyableSupply} total)</span>
+            )}
+          </span>
+        </dd>
+
+        <dt className="text-muted">Sell at</dt>
+        <dd className="text-accent text-right">{r.homeWorld}</dd>
+
+        <dt className="text-muted">Sell price</dt>
+        <dd className="text-right">
+          {r.substituted ? (
+            <>
+              <div className="text-accent font-semibold">{fmt(r.sellPrice)}</div>
+              <div className="text-muted text-xs line-through">{fmt(r.liveHomePrice)}</div>
+            </>
+          ) : (
+            <div className="text-slate-100">{fmt(r.sellPrice)}</div>
+          )}
+          <div className="text-muted text-xs">
+            median {fmt(r.referencePrice)} ({r.referenceSampleSize} sale{r.referenceSampleSize === 1 ? '' : 's'}
+            {r.referencePooled ? ', HQ+NQ pooled' : r.hq ? ', HQ only' : ', NQ only'})
+          </div>
+        </dd>
+
+        <dt className="text-muted">Per-unit</dt>
+        <dd className="text-right">
+          <span className={`font-semibold ${r.profitGil > 0 ? 'text-good' : 'text-bad'}`}>
+            {fmt(r.profitGil)}
+          </span>{' '}
+          <span className={`text-xs ${r.profitPct > 0 ? 'text-good' : 'text-bad'}`}>
+            ({r.profitPct.toFixed(0)}%)
+          </span>
+        </dd>
+      </dl>
+    </article>
   );
 }
 
