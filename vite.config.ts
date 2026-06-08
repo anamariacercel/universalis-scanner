@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -5,4 +6,9 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   plugins: [react()],
   base: './',
+  test: {
+    // Pure-logic unit tests (data shape, engine math). No DOM needed yet.
+    include: ['src/**/*.test.ts'],
+    environment: 'node',
+  },
 });
