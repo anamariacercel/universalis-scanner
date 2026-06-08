@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { DATA_CENTERS } from './data/worlds';
-import { PRESETS } from './data/presets';
+import { LEGACY_PRESETS } from './data/presets';
 import { searchItems, iconUrl, XivItem } from './lib/xivapi';
 import { runArbitrage, ArbitrageRow } from './lib/arbitrage';
 import { SettingsPanel, Settings } from './components/Settings';
@@ -55,7 +55,7 @@ export default function App() {
     setProgress(0);
     setStatus('Fetching item list from XIVAPI…');
     try {
-      const preset = PRESETS.find((p) => p.id === settings.presetId) ?? PRESETS[0];
+      const preset = LEGACY_PRESETS.find((p) => p.id === settings.presetId) ?? LEGACY_PRESETS[0];
       const items: XivItem[] = await searchItems(preset.search, settings.maxItems);
       if (items.length === 0) {
         throw new Error(
@@ -105,7 +105,7 @@ export default function App() {
       </header>
 
       <main className="max-w-6xl mx-auto px-6 py-6 space-y-6">
-        <SettingsPanel value={settings} onChange={setSettings} presets={PRESETS} />
+        <SettingsPanel value={settings} onChange={setSettings} presets={LEGACY_PRESETS} />
 
         <div className="flex items-center gap-4">
           <button
