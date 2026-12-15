@@ -10,6 +10,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "verify-categories": "vite-node scripts/verify-categories.ts",
+    "build-data": "npm run build-data:sources && npm run build-data:market --",
+    "build-data:sources": "vite-node scripts/build-sources.ts",
+    "build-data:market": "vite-node scripts/build-market.ts --",
     "deploy": "gh-pages -d dist"
   },
   "dependencies": {

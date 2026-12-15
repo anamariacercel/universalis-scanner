@@ -10,3 +10,14 @@ body { font-family: 'Inter', system-ui, sans-serif; }
 ::-webkit-scrollbar-track { background: #0b0d12; }
 ::-webkit-scrollbar-thumb { background: #2a3142; border-radius: 6px; }
 ::-webkit-scrollbar-thumb:hover { background: #3a4256; }
+
+/* Form controls shared by the Arbitrage and Staples panels. */
+.input {
+  background: #1c2230;
+  border: 1px solid #2a3142;
+  border-radius: 6px;
+  padding: 8px 10px;
+  color: #e2e8f0;
+  width: 100%;
+}
+.input:focus { outline: 2px solid #c8a45c66; border-color: #c8a45c; }

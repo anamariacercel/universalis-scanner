@@ -1,0 +1,63 @@
+# Builds the Staples data (item sources + 30-day market stats for every data
+# center) and deploys the app with it to GitHub Pages. Runs nightly so the
+# browser never has to make these requests itself.
+name: Build data and deploy
+
+on:
+  schedule:
+    - cron: '30 5 * * *'   # daily, 05:30 UTC
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm test
+
+      # Start from the data that's live now, so a data center that fails
+      # tonight keeps yesterday's file instead of disappearing.
+      - name: Restore previously published data
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          ref: gh-pages
+          path: previous
+      - name: Copy previous data into place
+        run: |
+          if [ -d previous/data ]; then mkdir -p public && cp -r previous/data public/data; fi
+          rm -rf previous
+
+      - name: Build item sources (Teamcraft)
+        run: npm run build-data:sources
+
+      - name: Build market stats (Universalis)
+        run: npm run build-data:market
+
+      - run: npm run build
+
+      - name: Deploy to gh-pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./dist
+          # One commit, replaced nightly — the data would otherwise bloat the branch history.
+          force_orphan: true
